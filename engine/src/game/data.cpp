@@ -129,6 +129,7 @@ std::string lang_label(const std::string& id) {
 
 std::string lang_menu(const std::string& key) {
     const Value* v = g_doc.root()["lang"]["menus"].find(key.c_str());
+    if (!v) v = g_doc.root()["lang"]["sys"].find(key.c_str());
     return v ? v->string() : key;
 }
 

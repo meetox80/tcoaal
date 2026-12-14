@@ -32,6 +32,9 @@
    game, then Manage, then Browse local files.
 4. Wait for the build, then follow the steps for your console below.
 
+To play in another language, put the translation in `www/languages` before step 3. The builder reads translation folders
+with `dialogue.txt` or `dialogue.csv`, and `.cld` files.
+
 ## Consoles
 
 | Console | What you get | What you need | Install |

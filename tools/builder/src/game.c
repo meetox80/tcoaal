@@ -90,6 +90,7 @@ static char* read_version(const char* root) {
 }
 
 int game_open(Game* g, const char* path) {
+    memset(g, 0, sizeof(*g));
     g->root = find_root(path);
     if (!g->root) return 0;
     g->version = read_version(g->root);
@@ -119,6 +120,12 @@ char* game_resolve(Game* g, const char* path) {
 }
 
 int game_read_stored(Game* g, const char* stored, Buf* out) {
+    for (int i = 0; i < g->swaps; i++) {
+        if (strcmp(g->swap_from[i], stored)) continue;
+        if (!file_read(g->swap_to[i], out)) return 0;
+        asset_decrypt(out->data, &out->len, g->swap_to[i]);
+        return 1;
+    }
     char* p = game_abs(g, stored);
     int ok = file_read(p, out);
     free(p);
@@ -176,6 +183,60 @@ Node* game_language(Game* g) {
     buf_free(&b);
     if (!r) fatal("bad language file: %s", err);
     return r;
+}
+
+static void swap_add(Game* g, const char* stored, const char* file) {
+    for (int i = 0; i < g->swaps; i++) {
+        if (!strcmp(g->swap_from[i], stored)) return;
+    }
+    g->swap_from = xrealloc(g->swap_from, sizeof(char*) * (size_t)(g->swaps + 1));
+    g->swap_to = xrealloc(g->swap_to, sizeof(char*) * (size_t)(g->swaps + 1));
+    g->swap_from[g->swaps] = xstrdup(stored);
+    g->swap_to[g->swaps] = xstrdup(file);
+    g->swaps++;
+}
+
+static int looks_like_image(const char* name) {
+    const char* dot = strrchr(name, '.');
+    return !dot || same_text_ci(dot, ".png");
+}
+
+static void swap_folder(Game* g, const char* dir, const char* rel) {
+    int n;
+    char** names = dir_list(dir, &n);
+    for (int i = 0; i < n; i++) {
+        char* file = path_join(dir, names[i]);
+        char* sub = str_fmt("%s/%s", rel, names[i]);
+        if (dir_exists(file)) {
+            swap_folder(g, file, sub);
+        } else if (looks_like_image(names[i])) {
+            char* stored = game_resolve(g, sub);
+            if (stored) swap_add(g, stored, file);
+            else log_msg("  note: %s is not an image of the game, skipped", file);
+            free(stored);
+        }
+        free(sub);
+        free(file);
+    }
+    str_list_free(names, n);
+}
+
+int game_swap_images(Game* g, const char* dir) {
+    static const char* const FOLDERS[] = {"characters", "faces", "parallaxes", "pictures", "system", "titles1", NULL};
+    char* img = path_find_ci(dir, "img");
+    const char* bases[] = {img, dir};
+    for (int b = 0; b < 2; b++) {
+        for (int f = 0; bases[b] && FOLDERS[f]; f++) {
+            char* folder = path_find_ci(bases[b], FOLDERS[f]);
+            if (!folder) continue;
+            char* rel = str_fmt("img/%s", FOLDERS[f]);
+            swap_folder(g, folder, rel);
+            free(rel);
+            free(folder);
+        }
+    }
+    free(img);
+    return g->swaps;
 }
 
 static void collect(Game* g, const char* rel, char*** out, int* n, int* cap) {

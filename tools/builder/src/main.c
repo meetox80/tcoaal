@@ -226,7 +226,16 @@ static void compile_list(Node* lst, const char* where) {
     }
 }
 
-static Node* load_lang(Game* g) { return game_language(g); }
+static Node* load_lang(Game* g) {
+    Node* lang = game_language(g);
+    if (g->translation) {
+        TranslationCoverage c;
+        translation_apply(g->translation, lang, &c);
+        log_msg("  translated %d of %d dialogue entries and %d of %d names", c.lines, c.lines_total, c.labels, c.labels_total);
+        if (!c.lines) log_msg("  warning: no dialogue of the translation matches this game version");
+    }
+    return lang;
+}
 
 static void add_se(Game* g, const char* name, Node* out) {
     if (!name || !*name) return;
@@ -267,6 +276,20 @@ static void add_line_refs(const Node* n, const Node* all, Node* out) {
     }
 }
 
+static void translator_credits(const Translation* t, Buf* out) {
+    if (!t || (!t->credits[0] && !t->credits[1] && !t->credits[2])) return;
+    const char* head = "\r\n<block:-1,0,10,10,100,center,black>\r\n";
+    const char* end = "</block>\r\n";
+    const char* lines[] = {t->name, t->credits[0], t->credits[1], t->credits[2]};
+    buf_put(out, head, strlen(head));
+    for (int i = 0; i < 4; i++) {
+        if (!lines[i]) continue;
+        buf_put(out, lines[i], strlen(lines[i]));
+        buf_put(out, "\r\n", 2);
+    }
+    buf_put(out, end, strlen(end));
+}
+
 static char* credits_text(Game* g, const char* voices) {
     Buf b = {0};
     if (!game_read(g, "data/Credits.txt", &b)) return xstrdup("");
@@ -304,6 +327,7 @@ static char* credits_text(Game* g, const char* voices) {
         buf_put(&res, repl, strlen(repl));
         s = e + strlen(tail);
     }
+    translator_credits(g->translation, &res);
     if (voices) {
         char* vc = path_join(voices, "credits.txt");
         Buf extra = {0};
@@ -929,8 +953,7 @@ static void cs_add_node(CharSet* cs, const Node* v) {
 }
 
 typedef struct {
-    const uint8_t* ttf;
-    size_t ttf_len;
+    FontSource source;
     uint32_t* cps;
     int ncps;
     PackEntry** tex;
@@ -940,7 +963,34 @@ typedef struct {
 
 static void font_job(void* ctx, int i) {
     FontJobs* fj = ctx;
-    fj->ok[i] = font_build(fj->ttf, fj->ttf_len, FONT_SIZES[i], fj->cps, fj->ncps, &fj->tex[i]->data, &fj->fnt[i]->data);
+    fj->ok[i] = font_build(&fj->source, FONT_SIZES[i], fj->cps, fj->ncps, &fj->tex[i]->data, &fj->fnt[i]->data);
+}
+
+static FontSource translated_font(const Translation* t, const Buf* game_font, Buf* custom) {
+    FontSource source = {game_font->data, NULL, 1.0};
+    if (!t) return source;
+    if (t->font_size > 0) source.scale = (t->font_size < 14 ? 14 : t->font_size > 42 ? 42 : t->font_size) / 28.0;
+    if (!t->font_path) return source;
+    if (!file_read(t->font_path, custom) || !font_usable(custom->data, custom->len)) {
+        log_msg("  warning: %s is not a TrueType or OpenType font, using the game's font", t->font_path);
+        return source;
+    }
+    source.ttf = custom->data;
+    source.fallback = game_font->data;
+    return source;
+}
+
+static void check_glyphs(const FontSource* source, const uint32_t* cps, int n) {
+    int missing = 0;
+    for (int i = 0; i < n; i++) {
+        if (font_has_glyph(source->ttf, cps[i])) continue;
+        if (source->fallback && font_has_glyph(source->fallback, cps[i])) continue;
+        missing++;
+    }
+    if (missing)
+        log_msg("  warning: the font has no glyph for %d characters of the translation; put a .ttf or .otf that has them in its font folder "
+                "and name it in the font setting",
+                missing);
 }
 
 static void build_fonts(Game* g, Node* lang, const char* credits, Pack* pack, int jobs) {
@@ -976,9 +1026,10 @@ static void build_fonts(Game* g, Node* lang, const char* credits, Pack* pack, in
     }
     free(cs.seen);
     int nsizes = (int)(sizeof(FONT_SIZES) / sizeof(FONT_SIZES[0]));
+    Buf custom = {0};
     FontJobs fj;
-    fj.ttf = ttf.data;
-    fj.ttf_len = ttf.len;
+    fj.source = translated_font(g->translation, &ttf, &custom);
+    if (g->translation) check_glyphs(&fj.source, cps, n);
     fj.cps = cps;
     fj.ncps = n;
     fj.tex = xmalloc(sizeof(PackEntry*) * (size_t)nsizes);
@@ -1005,6 +1056,7 @@ static void build_fonts(Game* g, Node* lang, const char* credits, Pack* pack, in
     free(fj.fnt);
     free(fj.ok);
     free(cps);
+    buf_free(&custom);
     buf_free(&ttf);
 }
 
@@ -1324,6 +1376,8 @@ static void usage(void) {
            "                         writes there instead\n"
            "  --engine FILE          use this engine file instead of the built-in one\n"
            "  --pak FILE             also write the data pack on its own (for the desktop test build; not for ps1)\n"
+           "  --language NAME        translation from www/languages to build with, or none for English\n"
+           "  --list-languages       print the translations in www/languages and exit\n"
            "  --voices DIR           add voice clips (DIR/**/<line id>.ogg) for the dialogue\n"
            "  --jobs N               worker threads (default: all cores)\n"
            "  --allow-any-version    convert even if the game version is not supported\n"
@@ -1742,6 +1796,7 @@ typedef struct {
     int jobs;
     int any_version;
     int cia;
+    const char* language;
 } Options;
 
 static char* cia_path_for(const char* app) {
@@ -2217,6 +2272,103 @@ static int open_game(Game* g, const char* dir, int any_version) {
     return 1;
 }
 
+static void warn_unread_languages(Game* g) {
+    char* dir = game_abs(g, "languages");
+    int n;
+    char** names = dir_list(dir, &n);
+    for (int i = 0; i < n; i++) {
+        if (!same_text_ci(names[i], "tool"))
+            log_msg("warning: www/languages/%s has no dialogue.txt, dialogue.csv or .cld, so it is not used", names[i]);
+    }
+    str_list_free(names, n);
+    free(dir);
+}
+
+static void report_error(const char* message) {
+    fprintf(stderr, "error: %s\n", message);
+    if (ui_is_native()) ui_message(UI_TITLE, message, 1);
+}
+
+static int load_translation(Game* g, const TranslationSource* src) {
+    char err[200] = {0};
+    Translation* t = translation_load(src, err, sizeof(err));
+    if (!t) {
+        char* m = str_fmt("Could not use the translation %s: %s.", src->id, err);
+        report_error(m);
+        free(m);
+        return 0;
+    }
+    g->translation = t;
+    log_msg("translation: %s (%s)", t->name ? t->name : src->id, src->file);
+    if (!translation_is_cld(src->file)) {
+        int images = game_swap_images(g, src->dir);
+        if (images) log_msg("  %d translated images", images);
+    } else if (t->embedded_assets) {
+        log_msg("  warning: the images and font packed inside a .cld are not used; build from the translation's folder with dialogue.txt or "
+                "dialogue.csv to get them");
+    }
+    return 1;
+}
+
+static int use_translation(Game* g, const char* want, int interactive) {
+    int n = 0;
+    TranslationSource* list = translation_find(g->root, &n);
+    Buf found = {0};
+    for (int i = 0; i < n; i++) {
+        if (i) buf_put(&found, ", ", 2);
+        buf_put(&found, list[i].id, strlen(list[i].id));
+    }
+    buf_u8(&found, 0);
+    int pick = -1, ok = 1;
+    if (want) {
+        for (int i = 0; i < n; i++) {
+            if (same_text_ci(list[i].id, want)) pick = i;
+        }
+        if (pick < 0 && !same_text_ci(want, "none") && !same_text_ci(want, "english")) {
+            char* m = str_fmt("There is no translation named %s in www/languages. Found: %s", want, n ? (const char*)found.data : "none");
+            report_error(m);
+            free(m);
+            ok = 0;
+        }
+    } else if (n == 1) {
+        pick = 0;
+    } else if (n > 1 && interactive) {
+        const char** items = xmalloc(sizeof(char*) * (size_t)(n + 1));
+        for (int i = 0; i < n; i++) items[i] = list[i].id;
+        items[n] = "English";
+        int choice = ui_choose(UI_TITLE, "Which language do you want the game in?", items, n + 1);
+        if (choice < 0) ok = 0;
+        else if (choice < n) pick = choice;
+        free(items);
+    } else if (n > 1) {
+        char* m = str_fmt("Several translations are in www/languages: %s. Pick one with --language NAME, or --language none for English.", (const char*)found.data);
+        report_error(m);
+        free(m);
+        ok = 0;
+    } else {
+        warn_unread_languages(g);
+    }
+    if (ok && pick >= 0) ok = load_translation(g, &list[pick]);
+    buf_free(&found);
+    translation_sources_free(list, n);
+    return ok;
+}
+
+static int list_languages(const char* dir) {
+    Game g;
+    if (!open_game(&g, dir, 1)) return 2;
+    int n = 0;
+    TranslationSource* list = translation_find(g.root, &n);
+    for (int i = 0; i < n; i++) {
+        char err[200] = {0};
+        Translation* t = translation_load(&list[i], err, sizeof(err));
+        printf("language\t%s\t%s\n", list[i].id, t && t->name ? t->name : list[i].id);
+        translation_free(t);
+    }
+    translation_sources_free(list, n);
+    return 0;
+}
+
 static const Target* choose_target(void) {
     const Target* avail[TARGET_COUNT];
     const char* names[TARGET_COUNT];
@@ -2328,6 +2480,7 @@ static int run_interactive(Options* o) {
     free(dir);
     if (!ok) return 2;
     if (!check_copy(&g)) return 3;
+    if (!use_translation(&g, o->language, 1)) return 3;
     char* out = ui_pick_folder(UI_TITLE, out_prompt());
     if (!out) return 3;
     char* target = NULL;
@@ -2362,7 +2515,8 @@ int main(int argc, char** argv) {
     const char* out = NULL;
     const char* update = NULL;
     const char* to_cia = NULL;
-    Options o = {NULL, NULL, NULL, NULL, NULL, cpu_count(), 0, 0};
+    int languages = 0;
+    Options o = {NULL, NULL, NULL, NULL, NULL, cpu_count(), 0, 0, NULL};
     for (int i = 1; i < argc; i++) {
         const char* a = argv[i];
         if ((!strcmp(a, "-o") || !strcmp(a, "--out")) && i + 1 < argc) out = argv[++i];
@@ -2377,6 +2531,8 @@ int main(int argc, char** argv) {
         } else if (!strcmp(a, "--engine") && i + 1 < argc) o.engine = argv[++i];
         else if (!strcmp(a, "--pak") && i + 1 < argc) o.pak = argv[++i];
         else if (!strcmp(a, "--voices") && i + 1 < argc) o.voices = argv[++i];
+        else if (!strcmp(a, "--language") && i + 1 < argc) o.language = argv[++i];
+        else if (!strcmp(a, "--list-languages")) languages = 1;
         else if (!strcmp(a, "--folder") && i + 1 < argc) o.folder = argv[++i];
         else if (!strcmp(a, "--jobs") && i + 1 < argc) o.jobs = atoi(argv[++i]);
         else if (!strcmp(a, "--update-engine") && i + 1 < argc) update = argv[++i];
@@ -2398,6 +2554,11 @@ int main(int argc, char** argv) {
     }
     if (update) return update_engine(update, o.engine, o.jobs);
     if (to_cia) return make_cia(to_cia, out);
+    if (languages && game_dir) return list_languages(game_dir);
+    if (languages) {
+        usage();
+        return 2;
+    }
     if (!out) out = "out";
     if (!game_dir) return run_interactive(&o);
     use_target(o.target ? o.target : target_get(TARGET_PSP));
@@ -2408,6 +2569,7 @@ int main(int argc, char** argv) {
     Game g;
     if (!open_game(&g, game_dir, o.any_version)) return 2;
     if (!check_copy(&g)) return 3;
+    if (!use_translation(&g, o.language, 0)) return 2;
     char* target = NULL;
     int rc = build(&g, out, &o, &target);
     free(target);

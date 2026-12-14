@@ -22,6 +22,7 @@ export function classifyPath(path) {
     if (top === "audio" && depth > 2) return STORE;
     if (top === "fonts" && depth === 2 && name.endsWith(".ttf")) return STORE;
     if (top === "icon" && depth === 2 && second === "icon.png") return STORE;
+    if (top === "languages" && depth > 1 && second !== "tool") return STORE;
   }
 
   if (/\.(ini|nfo)$/.test(name)) return STORE;

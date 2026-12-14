@@ -1,3 +1,5 @@
+#include <algorithm>
+
 #include "../core/audio.h"
 #include "../core/image.h"
 #include "audio_util.h"
@@ -99,7 +101,8 @@ private:
         win_.add("Credits", "credits");
         win_.add("Quit Game", "quit");
         float h = ui::Window::fitting_height((int)win_.commands.size());
-        win_.move(520, 720 - h - 96, 240, h);
+        float w = std::max(240.0f, ui::widest_label(win_.commands) + 40 + 2 * (ui::PADDING + ui::TEXT_PADDING));
+        win_.move(640 - w / 2, 720 - h - 96, w, h);
         win_.openness = 0;
         if (!scenes::g_title_last.empty()) win_.select_symbol(scenes::g_title_last);
         else if (win_.commands[1].enabled) win_.select_symbol("continue");

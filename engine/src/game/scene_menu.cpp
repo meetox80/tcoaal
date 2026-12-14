@@ -1,3 +1,5 @@
+#include <algorithm>
+
 #include "../core/audio.h"
 #include "../core/font.h"
 #include "custom.h"
@@ -36,7 +38,8 @@ public:
         win_.add("Load", "load");
         win_.add("Quit", "toTitle");
         float h = ui::Window::fitting_height((int)win_.commands.size());
-        win_.move(520, (720 - h) / 2, 240, h);
+        float w = std::max(240.0f, ui::widest_label(win_.commands) + 2 * (ui::PADDING + ui::TEXT_PADDING));
+        win_.move(640 - w / 2, (720 - h) / 2, w, h);
         win_.openness = 0;
         win_.open();
         if (!g_menu_last.empty() && win_.find_symbol(g_menu_last) >= 0) win_.select_symbol(g_menu_last);

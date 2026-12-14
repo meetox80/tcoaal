@@ -197,6 +197,12 @@ std::string item_description(int id) {
 
 std::string menu_label(const std::string& key) { return data::lang_menu(key); }
 
+float widest_label(const std::vector<Command>& commands) {
+    float w = 0;
+    for (const Command& c : commands) w = std::max(w, text_width(menu_label(c.name)));
+    return std::ceil(w);
+}
+
 void begin_clip(float x, float y, float w, float h) {
     int x0 = (int)std::lround(render::sx(x)), y0 = (int)std::lround(render::sy(y));
     int x1 = (int)std::lround(render::sx(x + w)), y1 = (int)std::lround(render::sy(y + h));

@@ -177,6 +177,8 @@ public:
     void add(const std::string& name, const std::string& symbol, bool enabled = true) { commands.push_back({name, symbol, enabled}); }
 };
 
+float widest_label(const std::vector<Command>& commands);
+
 class HelpWindow : public Window {
 public:
     std::string body;

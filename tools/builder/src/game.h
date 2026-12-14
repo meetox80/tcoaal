@@ -2,11 +2,16 @@
 #define TB_GAME_H
 
 #include "node.h"
+#include "translation.h"
 #include "util.h"
 
 typedef struct {
     char* root;
     char* version;
+    Translation* translation;
+    char** swap_from;
+    char** swap_to;
+    int swaps;
 } Game;
 
 int game_open(Game* g, const char* path);
@@ -18,5 +23,6 @@ Node* game_plugins(Game* g);
 Node* game_language(Game* g);
 char** game_stored_files(Game* g, const char* folder, int* count);
 char* game_abs(Game* g, const char* rel);
+int game_swap_images(Game* g, const char* dir);
 
 #endif

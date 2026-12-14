@@ -7,12 +7,14 @@ import { Theme } from "./theme.js";
 
 const SUPPORTED_VERSION = "3.0.12";
 const CONSOLE_KEY = "tcoaal-console";
+const LANGUAGE_KEY = "tcoaal-language";
+const ENGLISH = "none";
 
 const ui = Object.fromEntries(
   [
     "drop", "pick-folder", "pick-zip", "game-empty", "game-ready", "game-summary", "game-error", "replace-game", "remove-game",
     "import-status", "import-bar", "import-text", "build", "build-status", "build-bar", "build-text",
-    "log-box", "log", "build-error", "step-done", "download-psp-zip", "download-psp-eboot", "download-3ds-app", "download-3ds-zip",
+    "languages", "language-list", "log-box", "log", "build-error", "step-done", "download-psp-zip", "download-psp-eboot", "download-3ds-app", "download-3ds-zip",
     "download-ps2-iso", "download-ps2-usb", "download-ps3-pkg", "download-vita-vpk", "download-vita-data", "download-wii-zip",
     "download-wiiu-zip", "download-xbox360-zip", "step-cia", "make-cia", "cia-status", "cia-bar", "cia-text", "cia-error",
   ].map((id) => [id.replace(/-(\w)/g, (_, c) => c.toUpperCase()), document.getElementById(id)]),
@@ -23,9 +25,12 @@ const consoleInputs = [...document.querySelectorAll('input[name="console"]')];
 const state = {
   game: null,
   target: "psp",
+  languages: [],
+  language: null,
   output: null,
   files: null,
   builtFor: null,
+  builtLanguage: null,
   cia: null,
   building: false,
   makingCia: false,
@@ -54,17 +59,17 @@ function setError(element, message) {
   element.textContent = message ?? "";
 }
 
-function readSavedConsole() {
+function readSaved(key) {
   try {
-    return localStorage.getItem(CONSOLE_KEY);
+    return localStorage.getItem(key);
   } catch {
     return null;
   }
 }
 
-function saveConsole(target) {
+function save(key, value) {
   try {
-    localStorage.setItem(CONSOLE_KEY, target);
+    localStorage.setItem(key, value);
   } catch {}
 }
 
@@ -72,9 +77,46 @@ function renderConsole() {
   for (const element of document.querySelectorAll("[data-console]")) element.hidden = element.dataset.console !== state.target;
   for (const input of consoleInputs) input.checked = input.value === state.target;
   document.title = `Coffin of Andy and Leyley for ${CONSOLES[state.target].name}`;
-  const done = (state.output || state.files) && state.builtFor === state.target;
+  const done = (state.output || state.files) && state.builtFor === state.target && state.builtLanguage === state.language;
   ui.stepDone.hidden = !done;
   ui.stepCia.hidden = !done || state.target !== "3ds";
+}
+
+function languageChoice(id, name) {
+  const label = document.createElement("label");
+  label.className = "choice";
+  const input = document.createElement("input");
+  input.type = "radio";
+  input.name = "language";
+  input.value = id;
+  input.checked = id === state.language;
+  input.disabled = state.building || state.makingCia;
+  input.addEventListener("change", () => {
+    state.language = id;
+    save(LANGUAGE_KEY, id);
+    renderConsole();
+  });
+  label.append(name, input);
+  return label;
+}
+
+function renderLanguages() {
+  const found = state.languages;
+  ui.languages.hidden = found.length === 0;
+  const choices = found.map(({ id, name }) => {
+    const shared = found.filter((other) => other.name === name).length > 1;
+    return languageChoice(id, shared ? `${name} (${id})` : name);
+  });
+  if (found.length > 0) choices.push(languageChoice(ENGLISH, "English"));
+  ui.languageList.replaceChildren(...choices);
+}
+
+async function findLanguages(files, listed) {
+  const translated = files.some((file) => /(^|\/)www\/languages\//i.test(file.path));
+  state.languages = translated ? await builder.languages(gameFilesForBuild({ files, listed })) : [];
+  const wanted = [state.language, readSaved(LANGUAGE_KEY)].find((id) => id === ENGLISH || state.languages.some((found) => found.id === id));
+  state.language = state.languages.length > 0 ? (wanted ?? state.languages[0].id) : null;
+  renderLanguages();
 }
 
 function renderGame() {
@@ -105,6 +147,7 @@ async function importGame(readFiles) {
     const index = await saveGame(stored, listed, version, (fraction) =>
       showImportProgress(fraction, `Saving the game in this browser: ${Math.round(fraction * megabytes)} of ${megabytes} MB`),
     );
+    await findLanguages(stored, listed);
 
     state.game = { version, files: stored, listed, stored: Boolean(index) };
     theme.progress(ui.importStatus, 1, false);
@@ -118,9 +161,8 @@ async function importGame(readFiles) {
   }
 }
 
-function gameFilesForBuild() {
-  const listed = state.game.listed.map((path) => ({ path, blob: null }));
-  return [...state.game.files, ...listed];
+function gameFilesForBuild(game) {
+  return [...game.files, ...game.listed.map((path) => ({ path, blob: null }))];
 }
 
 async function runBuild(target, env) {
@@ -131,7 +173,8 @@ async function runBuild(target, env) {
 
   return builder.run({
     target,
-    gameFiles: gameFilesForBuild(),
+    language: state.language,
+    gameFiles: gameFilesForBuild(state.game),
     env,
     onProgress: showBuildProgress,
     onLine: (line) => {
@@ -145,6 +188,7 @@ function finishBuild(target, result) {
     state.output = result.output;
     state.files = result.files;
     state.builtFor = target;
+    state.builtLanguage = state.language;
     const bytes = result.files ? result.files.reduce((sum, file) => sum + file.bytes.length, 0) : result.output.length;
     const megabytes = (bytes / 1048576).toFixed(1);
     showBuildProgress(1, `Done in ${Math.round(result.seconds)} seconds: ${megabytes} MB`, false);
@@ -164,15 +208,15 @@ function finishBuild(target, result) {
   setError(ui.buildError, `The build failed. ${reason}`);
 }
 
-function lockConsoles(locked) {
-  for (const input of consoleInputs) input.disabled = locked;
+function lockChoices(locked) {
+  for (const input of [...consoleInputs, ...ui.languageList.querySelectorAll("input")]) input.disabled = locked;
 }
 
 async function startBuild() {
   const target = state.target;
   state.building = true;
   ui.build.disabled = true;
-  lockConsoles(true);
+  lockChoices(true);
   state.output = null;
   state.files = null;
   state.builtFor = null;
@@ -200,7 +244,7 @@ async function startBuild() {
   } finally {
     state.building = false;
     ui.build.disabled = !state.game;
-    lockConsoles(false);
+    lockChoices(false);
   }
 }
 
@@ -274,7 +318,7 @@ async function makeCia() {
   state.makingCia = true;
   ui.makeCia.disabled = true;
   ui.build.disabled = true;
-  lockConsoles(true);
+  lockChoices(true);
   setError(ui.ciaError, "");
   showProgress(ui.ciaStatus, ui.ciaBar, ui.ciaText, 0.3, "Making tcoaal.cia...");
   try {
@@ -300,7 +344,7 @@ async function makeCia() {
     state.makingCia = false;
     ui.makeCia.disabled = false;
     ui.build.disabled = !state.game;
-    lockConsoles(false);
+    lockChoices(false);
   }
 }
 
@@ -346,7 +390,10 @@ function setUpControls() {
     if (!confirm("Remove the stored game files from this browser? Your saves on the console are not affected.")) return;
     await clearGame();
     state.game = null;
+    state.languages = [];
+    state.language = null;
     theme.sleep();
+    renderLanguages();
     renderGame();
   });
 
@@ -354,7 +401,7 @@ function setUpControls() {
     input.addEventListener("change", () => {
       if (!input.checked) return;
       state.target = input.value;
-      saveConsole(state.target);
+      save(CONSOLE_KEY, state.target);
       renderConsole();
     });
   }
@@ -391,12 +438,14 @@ async function restoreGame() {
 }
 
 async function start() {
-  const saved = readSavedConsole();
+  const saved = readSaved(CONSOLE_KEY);
   if (saved && CONSOLES[saved]) state.target = saved;
   setUpDropZone();
   setUpControls();
   renderConsole();
-  state.game = await restoreGame();
+  const game = await restoreGame();
+  if (game) await findLanguages(game.files, game.listed);
+  state.game = game;
   renderGame();
   if (state.game) theme.wake(state.game.files).then(() => theme.greet(false));
 }

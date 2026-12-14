@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cmath>
 #include <string>
 #include <vector>
 
@@ -118,13 +119,26 @@ int boundary_wrap(int v, int delta, int lo, int hi) {
     return n;
 }
 
+float status_width() {
+    static const char* const WORDS[] = {"On", "Off", "Slow", "Fast", "Instant", "Cross", "Circle", "Large", "Normal"};
+    float w = 120;
+    for (const char* word : WORDS) w = std::max(w, ui::text_width(ui::menu_label(word)));
+    return std::ceil(w);
+}
+
+float options_width() {
+    float labels = 0;
+    for (const OptionRow& r : rows()) labels = std::max(labels, ui::text_width(ui::menu_label(r.label)));
+    return std::max(400.0f, std::ceil(labels) + status_width() + 2 * (ui::PADDING + 2 * ui::TEXT_PADDING));
+}
+
 class OptionsWindow : public ui::Selectable {
 public:
     int max_items() const override { return (int)rows().size(); }
 
     void draw_item(int i) override {
         ui::Rect r = item_rect_for_text(i);
-        float status_w = 120;
+        float status_w = status_width();
         float tw = r.w - status_w;
         text(ui::menu_label(rows()[i].label), r.x, r.y, tw, ui::LEFT);
         text(status_text(rows()[i].symbol), tw, r.y, status_w, ui::RIGHT);
@@ -169,7 +183,8 @@ public:
         capture_backdrop();
         win_ = OptionsWindow();
         float h = ui::Window::fitting_height((int)rows().size());
-        win_.move(440, (720 - h) / 2, 400, h);
+        float w = options_width();
+        win_.move(640 - w / 2, (720 - h) / 2, w, h);
         win_.select(0);
         win_.on_ok = []() {};
         win_.on_cancel = []() { scenes::pop(); };

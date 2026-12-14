@@ -22,6 +22,7 @@
 
 #define SUPER 4
 #define MAX_PHASES 3
+#define LARGE_ALPHABET 1000
 
 static const double OUTLINE_LOGICAL = 4.0;
 static const int OUTLINE_ALPHA = 128;
@@ -138,23 +139,48 @@ static uint8_t muldiv255(int a, int b) {
 
 static void ps1_atlas(const Image* atlas, Buf* out);
 
-int font_build(const uint8_t* ttf, size_t ttf_len, int logical_size, const uint32_t* codepoints, int count, Buf* tex, Buf* fnt) {
-    (void)ttf_len;
-    const int phases = g_target->font_phases;
-    const int page_h = g_target->font_page;
+typedef struct {
     stbtt_fontinfo info;
-    if (!stbtt_InitFont(&info, ttf, stbtt_GetFontOffsetForIndex(ttf, 0))) return 0;
-    double px_size = logical_size * g_target->tex_scale;
+    float sc;
+    int upem;
+} Face;
+
+static int face_init(Face* face, const uint8_t* ttf) {
+    int offset = stbtt_GetFontOffsetForIndex(ttf, 0);
+    if (offset < 0 || !stbtt_InitFont(&face->info, ttf, offset)) return 0;
+    face->upem = (int)ttUSHORT(face->info.data + face->info.head + 18);
+    return face->upem > 0;
+}
+
+int font_usable(const uint8_t* ttf, size_t len) {
+    if (len < 12) return 0;
+    if (memcmp(ttf, "\0\1\0\0", 4) && memcmp(ttf, "OTTO", 4) && memcmp(ttf, "true", 4) && memcmp(ttf, "ttcf", 4)) return 0;
+    Face face;
+    return face_init(&face, ttf);
+}
+
+int font_has_glyph(const uint8_t* ttf, uint32_t codepoint) {
+    Face face;
+    return face_init(&face, ttf) && stbtt_FindGlyphIndex(&face.info, (int)codepoint) != 0;
+}
+
+int font_build(const FontSource* source, int logical_size, const uint32_t* codepoints, int count, Buf* tex, Buf* fnt) {
+    const int phases = g_target->font_phases;
+    const int page_h = g_target->font_page ? g_target->font_page : g_target->max_tex;
+    Face primary, fallback;
+    if (!face_init(&primary, source->ttf)) return 0;
+    int has_fallback = source->fallback && face_init(&fallback, source->fallback);
+    double px_size = logical_size * g_target->tex_scale * source->scale;
     int big = py_round(px_size * SUPER);
     if (big < 1) big = 1;
-    float sc = stbtt_ScaleForMappingEmToPixels(&info, (float)big);
+    primary.sc = stbtt_ScaleForMappingEmToPixels(&primary.info, (float)big);
+    if (has_fallback) fallback.sc = stbtt_ScaleForMappingEmToPixels(&fallback.info, (float)big);
     int stroke = py_round(OUTLINE_LOGICAL * g_target->tex_scale * SUPER / 2);
     if (stroke < 1) stroke = 1;
     int asc_u, desc_u, gap_u;
-    stbtt_GetFontVMetrics(&info, &asc_u, &desc_u, &gap_u);
-    int upem = (int)ttUSHORT(info.data + info.head + 18);
-    int ascent = (int)ceil((double)asc_u * big / upem);
-    int descent = (int)ceil((double)-desc_u * big / upem);
+    stbtt_GetFontVMetrics(&primary.info, &asc_u, &desc_u, &gap_u);
+    int ascent = (int)ceil((double)asc_u * big / primary.upem);
+    int descent = (int)ceil((double)-desc_u * big / primary.upem);
     int pad = stroke + EMBOLDEN + 2;
     int sw_total = stroke + EMBOLDEN;
 
@@ -166,19 +192,27 @@ int font_build(const uint8_t* ttf, size_t ttf_len, int logical_size, const uint3
         if (n == 0 || cps[n - 1] != cps[i]) cps[n++] = cps[i];
     }
 
+    int drawn = n > LARGE_ALPHABET ? 1 : phases;
     double* advs = xmalloc(sizeof(double) * (size_t)(n ? n : 1));
     Cell* cells = xcalloc((size_t)(n ? n : 1) * MAX_PHASES, sizeof(Cell));
     int ncell = 0;
     for (int i = 0; i < n; i++) {
-        int glyph = stbtt_FindGlyphIndex(&info, (int)cps[i]);
+        const Face* face = &primary;
+        int glyph = stbtt_FindGlyphIndex(&primary.info, (int)cps[i]);
+        if (!glyph && has_fallback && stbtt_FindGlyphIndex(&fallback.info, (int)cps[i])) {
+            face = &fallback;
+            glyph = stbtt_FindGlyphIndex(&fallback.info, (int)cps[i]);
+        }
+        const stbtt_fontinfo* info = &face->info;
+        float sc = face->sc;
         int aw, lsb;
-        stbtt_GetGlyphHMetrics(&info, glyph, &aw, &lsb);
-        double adv = nearbyint((double)aw * big * 64.0 / upem) / 64.0;
+        stbtt_GetGlyphHMetrics(info, glyph, &aw, &lsb);
+        double adv = nearbyint((double)aw * big * 64.0 / face->upem) / 64.0;
         advs[i] = adv / SUPER / g_target->tex_scale;
         int ix0, iy0, ix1, iy1;
         int x0 = 0, x1 = py_round(adv), y0 = ascent, y1 = ascent;
-        if (!stbtt_IsGlyphEmpty(&info, glyph)) {
-            stbtt_GetGlyphBitmapBox(&info, glyph, sc, sc, &ix0, &iy0, &ix1, &iy1);
+        if (!stbtt_IsGlyphEmpty(info, glyph)) {
+            stbtt_GetGlyphBitmapBox(info, glyph, sc, sc, &ix0, &iy0, &ix1, &iy1);
             if (ix1 > ix0 && iy1 > iy0) {
                 if (ix0 < x0) x0 = ix0;
                 if (ix1 > x1) x1 = ix1;
@@ -193,13 +227,13 @@ int font_build(const uint8_t* ttf, size_t ttf_len, int logical_size, const uint3
         if (x1 <= x0 || y1 <= y0) continue;
         int xs = floor_div(x0 - pad, SUPER) * SUPER;
         int ys = floor_div(y0 - pad, SUPER) * SUPER;
-        for (int phase = 0; phase < phases; phase++) {
-            double shift = phase * (double)SUPER / phases;
+        for (int phase = 0; phase < drawn; phase++) {
+            double shift = phase * (double)SUPER / drawn;
             int w = x1 + pad + SUPER - xs, h = y1 + pad - ys;
             w = (w + SUPER - 1) / SUPER * SUPER;
             h = (h + SUPER - 1) / SUPER * SUPER;
             uint8_t* cov = xcalloc((size_t)w * (size_t)h, 1);
-            draw_glyph(&info, sc, glyph, -xs + shift, -ys + ascent, cov, w, h);
+            draw_glyph(info, sc, glyph, -xs + shift, -ys + ascent, cov, w, h);
             uint8_t* fill = xmalloc((size_t)w * (size_t)h);
             uint8_t* outl = xmalloc((size_t)w * (size_t)h);
             dilate(cov, fill, w, h, EMBOLDEN);
@@ -279,9 +313,10 @@ int font_build(const uint8_t* ttf, size_t ttf_len, int logical_size, const uint3
     for (int i = 0; i < n; i++) {
         Node* g = node_arr();
         node_push(g, node_num(advs[i]));
+        const Cell* c = NULL;
         for (int ph = 0; ph < phases; ph++) {
             Node* q = node_arr();
-            Cell* c = (ci < ncell && cells[ci].cp == cps[i] && cells[ci].phase == ph) ? &cells[ci++] : NULL;
+            if (ph < drawn) c = (ci < ncell && cells[ci].cp == cps[i] && cells[ci].phase == ph) ? &cells[ci++] : NULL;
             if (c) {
                 node_push(q, node_num(c->ax));
                 node_push(q, node_num(c->ay));

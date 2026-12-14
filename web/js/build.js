@@ -94,11 +94,19 @@ export class Builder {
     return files;
   }
 
-  async run({ target, gameFiles, env, onProgress, onLine }) {
+  async languages(gameFiles) {
+    const lister = new Builder();
+    const result = await lister.start({ args: ["tcoaal-builder", "/game", "--list-languages"], gameFiles, env: {} }, () => {});
+    lister.worker.terminate();
+    return result.lines.map((line) => line.match(/^language\t([^\t]*)\t(.*)$/)).filter(Boolean).map(([, id, name]) => ({ id, name }));
+  }
+
+  async run({ target, language, gameFiles, env, onProgress, onLine }) {
     const { output, engine, folder } = CONSOLES[target];
     const phases = phasesFor(target);
     const engineFiles = await this.engine(target, onProgress);
     const args = ["tcoaal-builder", "/game", "--target", target, "-o", folder ? "/out" : `/out/${output}`, "--engine", `/engine/${engine}`];
+    if (language) args.push("--language", language);
 
     let phase = phases.database;
     const result = await this.start(

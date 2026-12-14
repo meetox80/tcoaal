@@ -111,9 +111,15 @@ float Font::draw_glyph(uint32_t cp, float x, float baseline, uint32_t color) con
         const GlyphPhase& q = g->phase[ph];
         float px = base + q.ox;
         float py = std::round(top) + q.oy;
-        const ImageChunk& c = atlas_->chunks[0];
-        gfx::sprite(c.tex, (float)q.x, (float)q.y, (float)(q.x + q.w), (float)(q.y + q.h), px, py, px + q.w, py + q.h, color,
-                    gfx::Blend::Normal, false);
+        const ImageChunk* c = &atlas_->chunks[0];
+        for (const ImageChunk& k : atlas_->chunks) {
+            if (q.x >= k.x && q.y >= k.y && q.x < k.x + k.w && q.y < k.y + k.h) {
+                c = &k;
+                break;
+            }
+        }
+        float u = (float)(q.x - c->x), v = (float)(q.y - c->y);
+        gfx::sprite(c->tex, u, v, u + q.w, v + q.h, px, py, px + q.w, py + q.h, color, gfx::Blend::Normal, false);
     }
 #endif
     return g->adv;

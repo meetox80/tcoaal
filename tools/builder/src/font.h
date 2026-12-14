@@ -6,6 +6,14 @@
 
 #include "util.h"
 
-int font_build(const uint8_t* ttf, size_t ttf_len, int logical_size, const uint32_t* codepoints, int count, Buf* tex, Buf* fnt);
+typedef struct {
+    const uint8_t* ttf;
+    const uint8_t* fallback;
+    double scale;
+} FontSource;
+
+int font_usable(const uint8_t* ttf, size_t len);
+int font_has_glyph(const uint8_t* ttf, uint32_t codepoint);
+int font_build(const FontSource* source, int logical_size, const uint32_t* codepoints, int count, Buf* tex, Buf* fnt);
 
 #endif

@@ -18,6 +18,7 @@
 #include "ps2icon.h"
 #include "psxtex.h"
 #include "target.h"
+#include "translation.h"
 #include "util.h"
 #include "vpk.h"
 #include "wuhb.h"
@@ -1047,6 +1048,135 @@ static void test_psx_texture(void) {
     CHECK(psx_scaled(1280) == 320 && psx_scaled(1919) == 480 && psx_scaled(1) == 1);
 }
 
+static const char* ENGLISH_LANG =
+    "{\"langName\":\"English\",\"fontSize\":28,"
+    "\"sysLabel\":{\"Item\":\"Item\"},"
+    "\"sysMenus\":{\"New Game\":\"New Game\",\"Continue\":\"Continue\"},"
+    "\"labelLUT\":{\"S56hx4v9\":\"Mom\",\"BvGWbZMb\":\"Tomato Can\"},"
+    "\"linesLUT\":{\"BvGWbZMb\":[\"NUTRIENTS!!!!!!\"],\"8WvJMNT8\":[\"\\\"Leyley, I don't--... want to.\\\"\"],"
+    "\"pfs6734w\":[\"The pile of fabric looks cozy,\",\"but now is no time for naps.\"],\"RmL3vjWw\":[\"\",\"Got a Bottle!\"]}}";
+
+static int field_is(const Node* lang, const char* group, const char* key, const char* want) {
+    const Node* n = node_get(node_get(lang, group), key);
+    Buf b = {0};
+    if (n) to_json(n, &b);
+    buf_u8(&b, 0);
+    int ok = !strcmp((const char*)b.data, want);
+    if (!ok) fprintf(stderr, "%s %s is %s\n", group, key, (const char*)b.data);
+    buf_free(&b);
+    return ok;
+}
+
+static Node* translated(const char* path, const char* text, Translation** out, TranslationCoverage* cov) {
+    char err[200] = {0};
+    Node* lang = json_parse(ENGLISH_LANG, strlen(ENGLISH_LANG), err, sizeof(err));
+    *out = translation_parse(path, (const uint8_t*)text, strlen(text), err, sizeof(err));
+    if (*out && lang) translation_apply(*out, lang, cov);
+    else fprintf(stderr, "%s: %s\n", path, err);
+    return lang;
+}
+
+static void check_spanish(const Node* lang) {
+    CHECK(field_is(lang, "sysLabel", "Item", "\"Objeto\""));
+    CHECK(field_is(lang, "sysMenus", "New Game", "\"Nueva partida\""));
+    CHECK(field_is(lang, "sysMenus", "Continue", "\"Continue\""));
+    CHECK(field_is(lang, "labelLUT", "S56hx4v9", "\"Mam\xC3\xA1\""));
+    CHECK(field_is(lang, "labelLUT", "BvGWbZMb", "\"Lata de tomate\""));
+    CHECK(field_is(lang, "linesLUT", "BvGWbZMb", "[\"\xC2\xA1NUTRIENTES!\"]"));
+    CHECK(field_is(lang, "linesLUT", "pfs6734w", "[\"El mont\xC3\xB3n de tela parece c\xC3\xB3modo,\",\"pero no es momento de siestas.\"]"));
+    CHECK(field_is(lang, "linesLUT", "RmL3vjWw", "[\"\",\"\xC2\xA1Tienes una botella!\"]"));
+    CHECK(field_is(lang, "linesLUT", "8WvJMNT8", "[\"\"Leyley, I don't--... want to.\"\"]"));
+    CHECK(!strcmp(node_strv(node_get(lang, "langName")), "Espa\xC3\xB1ol"));
+}
+
+static void test_translation_txt(void) {
+    const char* text =
+        "\xEF\xBB\xBF[LANGUAGE]\r\nEspa\xC3\xB1ol\r\n\r\n[FONT]\r\nFile : GameFont\r\nSize : 26\r\n\r\n[CREDITS]\r\n1 : (Name or Leave Blank)\r\n\r\n"
+        "[LABELS]\r\nItem : Objeto\r\n\r\n[MENUS]\r\nNew Game   : Nueva partida\r\nContinue   : \r\n\r\n"
+        "[SPEAKERS]\r\n#S56hx4v9 : Mam\xC3\xA1\r\n\r\n[ITEMS]\r\n#BvGWbZMb : Lata de tomate\r\n\r\n"
+        "[DESCRIPTIONS]\r\n\r\n#BvGWbZMb (Tomato Can)\r\n: \xC2\xA1NUTRIENTES!\r\n\r\n"
+        "[Map007.json]\r\n\r\n#pfs6734w (Narrator)\r\n: El mont\xC3\xB3n de tela parece c\xC3\xB3modo,\r\n: pero no es momento de siestas.\r\n"
+        "#RmL3vjWw (Narrator)\r\n: \r\n: \xC2\xA1Tienes una botella!\r\n";
+    Translation* t = NULL;
+    TranslationCoverage cov = {0};
+    Node* lang = translated("dialogue.txt", text, &t, &cov);
+    CHECK(t != NULL);
+    if (t) {
+        check_spanish(lang);
+        CHECK(!strcmp(t->font_name, "GameFont") && t->font_size == 26 && !t->credits[0]);
+        CHECK(cov.lines == 3 && cov.lines_total == 4 && cov.labels == 2 && cov.labels_total == 2);
+    }
+    translation_free(t);
+    node_free(lang);
+}
+
+static void test_translation_csv(void) {
+    const char* text =
+        "Language;Font File;Font Size\nEspa\xC3\xB1ol;GameFont;28\n\nCredit 1;Credit 2;Credit 3\n;;\n\n"
+        "Labels;English;Translation\nItem;Item;Objeto\n\nMenus;Translation;\nNew Game;;Nueva partida\nContinue;;\n\n"
+        "Speakers;English;Translation\nS56hx4v9;Mom;Mam\xC3\xA1\n\nItems;English;Translation\nBvGWbZMb;Tomato Can;Lata de tomate\n\n"
+        "Descriptions;Item;English;Translation\nBvGWbZMb;Tomato Can;NUTRIENTS!!!!!!;\"\xC2\xA1NUTRIENTES!\"\n\n"
+        "Section;Map007.json\nID;Source;English;Translation\n"
+        "pfs6734w;Narrator;\"The pile of fabric looks cozy,\";\"El mont\xC3\xB3n de tela parece c\xC3\xB3modo,\"\n"
+        "pfs6734w;Narrator;but now is no time for naps.;pero no es momento de siestas.\n"
+        "RmL3vjWw;Narrator;;\nRmL3vjWw;Narrator;Got a Bottle!;\xC2\xA1Tienes una botella!\n"
+        "8WvJMNT8;Andy;\"\"\"Leyley, I don't--... want to.\"\"\";\n";
+    Translation* t = NULL;
+    TranslationCoverage cov = {0};
+    Node* lang = translated("dialogue.csv", text, &t, &cov);
+    CHECK(t != NULL);
+    if (t) {
+        check_spanish(lang);
+        CHECK(!strcmp(t->font_name, "GameFont") && t->font_size == 28);
+        CHECK(cov.lines == 3 && cov.labels == 2);
+    }
+    translation_free(t);
+    node_free(lang);
+}
+
+static void test_translation_cld(void) {
+    const char* text =
+        "LANGDATA{\"langName\":\"Espa\xC3\xB1ol\",\"fontSize\":28,\"sysLabel\":{\"Item\":\"Objeto\"},"
+        "\"sysMenus\":{\"New Game\":\"Nueva partida\"},\"labelLUT\":{\"S56hx4v9\":\"Mam\xC3\xA1\",\"BvGWbZMb\":\"Lata de tomate\"},"
+        "\"linesLUT\":{\"BvGWbZMb\":[\"\xC2\xA1NUTRIENTES!\"],\"pfs6734w\":[\"El mont\xC3\xB3n de tela parece c\xC3\xB3modo,\",\"pero no es momento de siestas.\"],"
+        "\"RmL3vjWw\":[\"\",\"\xC2\xA1Tienes una botella!\"]}}";
+    Translation* t = NULL;
+    TranslationCoverage cov = {0};
+    Node* lang = translated("spanish.cld", text, &t, &cov);
+    CHECK(t != NULL);
+    if (t) {
+        check_spanish(lang);
+        CHECK(!t->embedded_assets);
+    }
+    translation_free(t);
+    node_free(lang);
+}
+
+static void test_translation_rejects(void) {
+    char err[200] = {0};
+    const uint8_t latin1[] = "[MENUS]\nContinue : Contin\xFA" "a\n";
+    CHECK(!translation_parse("dialogue.txt", latin1, sizeof(latin1) - 1, err, sizeof(err)) && strstr(err, "UTF-8"));
+    const char* empty = "[LANGUAGE]\nEspa\xC3\xB1ol\n";
+    CHECK(!translation_parse("dialogue.txt", (const uint8_t*)empty, strlen(empty), err, sizeof(err)) && strstr(err, "no translated text"));
+    CHECK(!translation_parse("spanish.cld", (const uint8_t*)empty, strlen(empty), err, sizeof(err)) && strstr(err, ".cld"));
+}
+
+static void test_translation_find(void) {
+    static const char* const dirs[] = {"tcoaal-lang/languages/spanish", "tcoaal-lang/languages/tool", "tcoaal-lang/languages/packs", "tcoaal-lang/languages/german"};
+    static const char* const files[] = {"tcoaal-lang/languages/spanish/dialogue.txt", "tcoaal-lang/languages/tool/dialogue.txt",
+                                        "tcoaal-lang/languages/packs/french.cld", "tcoaal-lang/languages/german/Dialogue.CSV"};
+    for (int i = 0; i < 4; i++) CHECK(make_dirs(dirs[i]) && file_write(files[i], "Continue : Continuar\n", 21));
+    int n = 0;
+    TranslationSource* list = translation_find("tcoaal-lang", &n);
+    CHECK(n == 3);
+    if (n == 3) CHECK(!strcmp(list[0].id, "german") && !strcmp(list[1].id, "packs/french") && !strcmp(list[2].id, "spanish"));
+    translation_sources_free(list, n);
+    for (int i = 0; i < 4; i++) remove(files[i]);
+    for (int i = 0; i < 4; i++) remove(dirs[i]);
+    remove("tcoaal-lang/languages");
+    remove("tcoaal-lang");
+}
+
 int main(void) {
     test_crypto();
     test_json_vbin();
@@ -1076,6 +1206,11 @@ int main(void) {
     test_disc_pack();
     test_disc();
     test_psx_texture();
+    test_translation_txt();
+    test_translation_csv();
+    test_translation_cld();
+    test_translation_rejects();
+    test_translation_find();
     printf("%d checks, %d failed\n", g_run, g_fail);
     return g_fail ? 1 : 0;
 }
