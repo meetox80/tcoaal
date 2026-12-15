@@ -44,14 +44,20 @@ void GameMap::setup(int id) {
     map_id = id;
     display_x = display_y = 0;
     camera = Camera();
-    const Value& r = root();
 #ifdef PSN00BSDK
-    const Value& ses = r["ses"];
+    const Value& ses = root()["ses"];
     for (size_t i = 0; i < ses.size(); i++) audio::preload_se(ses[i].str(), false);
 #endif
-    ground_layer.clear();
-    par_layer.clear();
-    std::string note = r["note"].string();
+    setup_layers();
+    setup_events();
+    setup_scroll();
+    setup_parallax();
+    needs_refresh = false;
+    plugins::after_map_setup(*this);
+}
+
+void GameMap::setup_layers() {
+    std::string note = root()["note"].string();
     auto tag = [&](const char* name) -> std::string {
         std::string key = std::string("<") + name + ":";
         size_t p = note.find(key);
@@ -61,11 +67,15 @@ void GameMap::setup(int id) {
     };
     ground_layer = tag("ground");
     par_layer = tag("par");
-    setup_events();
-    setup_scroll();
-    setup_parallax();
-    needs_refresh = false;
-    plugins::after_map_setup(*this);
+    shadow_layer = tag("shadow");
+    light_layer = tag("light");
+}
+
+bool GameMap::swap_layer(const std::string& kind, const std::string& name) {
+    std::string* layer = kind == "ground" ? &ground_layer : kind == "par" ? &par_layer : kind == "shadow" ? &shadow_layer : kind == "light" ? &light_layer : nullptr;
+    if (!layer) return false;
+    if (!layer->empty() && !name.empty()) *layer = name;
+    return true;
 }
 
 bool GameMap::is_event_running() const { return interpreter->is_running() || is_any_event_starting(); }

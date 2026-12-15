@@ -13,14 +13,22 @@
 #include "../core/image.h"
 #include "chain.h"
 #include "config.h"
+#include "data.h"
 #include "save.h"
 #include "scenes.h"
 #include "world.h"
 
 namespace custom {
 
-static int g_par_opacity = 255;
-static bool g_par_init = false;
+struct LayerFade {
+    int switch_id;
+    int step;
+    int max;
+    int opacity;
+};
+
+static LayerFade g_layers[LAYER_COUNT] = {{0, 0, 255, 255}, {3, 10, 255, 255}, {4, 10, 255, 255}, {2, 1, 185, 185}};
+static bool g_layers_init = false;
 
 struct HintState {
     bool active = false;
@@ -34,13 +42,13 @@ static HintState g_hint;
 
 void draw_map_layer(Layer layer, float mx, float my) {
     GameMap& m = world::map();
-    const std::string& name = layer == LAYER_GROUND ? m.ground_layer : m.par_layer;
+    const std::string& name = layer == LAYER_GROUND ? m.ground_layer : layer == LAYER_PAR ? m.par_layer : layer == LAYER_SHADOW ? m.shadow_layer : m.light_layer;
     if (name.empty()) return;
     Image* img = images::get("img/parallaxes", name);
     if (!img) return;
-    int op = layer == LAYER_PAR ? g_par_opacity : 255;
+    int op = g_layers[layer].opacity;
     if (op <= 0) return;
-    render::blit(img, 0, 0, (float)img->ow, (float)img->oh, mx, my, 1, 1, render::color(op));
+    render::blit(img, 0, 0, (float)img->ow, (float)img->oh, mx, my, 1, 1, render::color(op), layer == LAYER_LIGHT ? gfx::Blend::Add : gfx::Blend::Normal);
 }
 
 void collect_sprites(std::vector<SortItem>& out, float ox, float oy) {
@@ -246,18 +254,21 @@ void draw_after_windows() {
 }
 
 void update_map_scene() {
-    bool on = world::switches().value(3);
-    if (!g_par_init) {
-        g_par_opacity = on ? 255 : 0;
-        g_par_init = true;
+    for (LayerFade& l : g_layers) {
+        if (!l.switch_id) continue;
+        bool on = world::switches().value(l.switch_id);
+        if (!g_layers_init) l.opacity = on ? l.max : 0;
+        else if (on) l.opacity = std::min(l.max, l.opacity + l.step);
+        else l.opacity = std::max(0, l.opacity - l.step);
     }
-    if (on && g_par_opacity < 255) g_par_opacity = std::min(255, g_par_opacity + 10);
-    if (!on && g_par_opacity > 0) g_par_opacity = std::max(0, g_par_opacity - 10);
+    g_layers_init = true;
     hint_tick();
 }
 
 void on_map_scene_start() {
-    g_par_init = false;
+    g_layers_init = false;
+    int light = std::atoi(data::plugin("OrangeOverlay_AlteredByChancer")["Light Opacity"].string().c_str());
+    if (light > 0) g_layers[LAYER_LIGHT].max = std::min(255, light);
     chain::start();
 }
 

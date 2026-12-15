@@ -50,6 +50,8 @@ public:
     Camera camera;
     std::string ground_layer;
     std::string par_layer;
+    std::string shadow_layer;
+    std::string light_layer;
 
     void setup(int id);
     bool is_event_running() const;
@@ -64,6 +66,8 @@ public:
     void erase_event(int id);
     void setup_scroll();
     void setup_parallax();
+    void setup_layers();
+    bool swap_layer(const std::string& kind, const std::string& name);
     void set_display_pos(double x, double y);
     int width() const;
     int height() const;

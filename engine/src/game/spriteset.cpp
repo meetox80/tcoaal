@@ -135,6 +135,8 @@ void draw_base(float ox, float oy) {
     });
     for (auto& it : items) it.draw();
     custom::draw_map_layer(custom::LAYER_PAR, mx, my);
+    custom::draw_map_layer(custom::LAYER_SHADOW, mx, my);
+    custom::draw_map_layer(custom::LAYER_LIGHT, mx, my);
     for (CharacterBase* c : chars) draw_balloon(*c, ox, oy);
 }
 

@@ -655,12 +655,14 @@ void Player::perform_transfer() {
     if (new_map_id != gmap().map_id || needs_map_reload) {
         gmap().setup(new_map_id);
         needs_map_reload = false;
+    } else {
+        gmap().setup_layers();
     }
     locate(new_x, new_y);
     refresh();
     int target = new_map_id;
     clear_transfer_info();
-    if (target == 86) save::saves_disabled = true;
+    if (target == data::vision_room()) save::saves_disabled = true;
     save::autosave();
 }
 

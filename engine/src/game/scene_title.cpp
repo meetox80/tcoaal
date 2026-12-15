@@ -97,7 +97,7 @@ private:
         win_.add("New Game", "newGame");
         win_.add("Continue", "continue", save::any_savefile_exists());
         win_.add("Options", "options");
-        if (save::global_tag("vision_room")) win_.add("Vision Room", "vision");
+        if (data::vision_room() && save::global_tag("vision_room")) win_.add("Vision Room", "vision");
         win_.add("Credits", "credits");
         win_.add("Quit Game", "quit");
         float h = ui::Window::fitting_height((int)win_.commands.size());
@@ -130,7 +130,7 @@ private:
             scenes::push_options();
         } else if (sym == "vision") {
             new_game();
-            world::player().reserve_transfer(86, 13, 9, 0, 0);
+            world::player().reserve_transfer(data::vision_room(), 13, 9, 0, 0);
             ui::fade_out_all(*this);
             scenes::goto_map();
         } else if (sym == "credits") {

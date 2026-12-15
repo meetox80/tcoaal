@@ -5,7 +5,7 @@
 
 namespace custom {
 
-enum Layer { LAYER_GROUND, LAYER_PAR };
+enum Layer { LAYER_GROUND, LAYER_PAR, LAYER_SHADOW, LAYER_LIGHT, LAYER_COUNT };
 
 struct SortItem {
     int z;

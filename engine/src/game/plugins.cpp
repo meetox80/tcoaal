@@ -290,6 +290,7 @@ bool plugin_command(Interpreter& in, const std::string& line) {
         in.set_wait_mode(WaitMode::Camera);
         return true;
     }
+    if (lc == "overlay" && args.size() >= 2 && world::map().swap_layer(lower(args[0]), args[1])) return true;
     for (auto& a : args) a = lower(a);
     if (lc.rfind("inv_", 0) == 0) {
         inventory::swap(lc.substr(4));
@@ -536,6 +537,8 @@ void on_new_game() {
     for (int i = 1; i <= 4; i++) world::switches().set(i, true);
 #ifdef PSN00BSDK
     double start[3] = {15, 8, 6};
+    const Value& at = data::root()["start"];
+    for (size_t i = 0; i < 3 && i < at.size(); i++) start[i] = at[i].num();
     parse_list(std::getenv("TCOAAL_START"), start, 3);
     parse_list(plat::options().debug_start.c_str(), start, 3);
     if (!plat::options().debug_tint.empty()) {
@@ -546,6 +549,8 @@ void on_new_game() {
     world::player().reserve_transfer((int)start[0], (int)start[1], (int)start[2], 2, 0);
 #else
     int sm = 15, sx = 8, sy = 6;
+    const Value& at = data::root()["start"];
+    if (at.size() == 3) sm = (int)at[0].num(), sx = (int)at[1].num(), sy = (int)at[2].num();
     if (const char* env = std::getenv("TCOAAL_START")) std::sscanf(env, "%d,%d,%d", &sm, &sx, &sy);
     if (!plat::options().debug_start.empty()) std::sscanf(plat::options().debug_start.c_str(), "%d,%d,%d", &sm, &sx, &sy);
     if (!plat::options().debug_tint.empty()) {

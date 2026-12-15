@@ -35,6 +35,7 @@ const Value& common_event(int id);
 const Value& common_events();
 const Value& map_info(int id);
 const Value& plugin(const char* name);
+int vision_room();
 std::shared_ptr<MapData> load_map(int id);
 std::shared_ptr<MapData> current_map();
 void set_current_map(std::shared_ptr<MapData> m);

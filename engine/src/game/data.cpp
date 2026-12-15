@@ -43,6 +43,11 @@ const Value& map_info(int id) { return g_doc.root()["mapInfos"][id]; }
 const Value& plugin(const char* name) { return g_doc.root()["plugins"][name]; }
 const Value& lang() { return g_doc.root()["lang"]; }
 
+int vision_room() {
+    const Value& v = g_doc.root()["visionRoom"];
+    return v.is_null() ? 86 : (int)v.num();
+}
+
 std::shared_ptr<MapData> load_map(int id) {
     auto it = g_maps.find(id);
     if (it != g_maps.end()) {

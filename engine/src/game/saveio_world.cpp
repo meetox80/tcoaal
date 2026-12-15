@@ -514,6 +514,7 @@ Node game_map() {
     o.set("pname", m.parallax_name).set("pzero", m.parallax_zero).set("ploopx", m.parallax_loop_x).set("ploopy", m.parallax_loop_y);
     o.set("psx", m.parallax_sx).set("psy", m.parallax_sy).set("px", Node::real(m.parallax_x)).set("py", Node::real(m.parallax_y));
     o.set("refresh", m.needs_refresh).set("ground", m.ground_layer).set("par", m.par_layer);
+    o.set("shadow", m.shadow_layer).set("light", m.light_layer);
     Node cam = Node::object();
     cam.set("focusing", m.camera.focusing).set("event", m.camera.focus_event).set("fixed", m.camera.focus_fixed);
     cam.set("nx", Node::real(m.camera.new_x)).set("ny", Node::real(m.camera.new_y));
@@ -555,6 +556,8 @@ void read_game_map(const Value& v) {
     m.parallax_y = gd(v, "py");
     m.ground_layer = gs(v, "ground");
     m.par_layer = gs(v, "par");
+    m.shadow_layer = gs(v, "shadow");
+    m.light_layer = gs(v, "light");
     const Value& cam = v["camera"];
     m.camera.focusing = gb(cam, "focusing");
     m.camera.focus_event = gi(cam, "event");
