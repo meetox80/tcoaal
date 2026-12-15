@@ -1,6 +1,8 @@
 #ifndef TB_UI_H
 #define TB_UI_H
 
+#define CRACK_OK_LABEL "i either dont have money to buy the game or hate it"
+
 typedef enum { CRACK_QUIT, CRACK_BUY, CRACK_CONTINUE } CrackChoice;
 
 int ui_native_available(void);

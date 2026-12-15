@@ -106,7 +106,22 @@ static int rel_exists(Game* g, const char* rel) {
     return ok;
 }
 
+int game_use_mod(Game* g, const char* dir, char* err, size_t err_len) {
+    Mod* m = mod_load(dir, g->root, err, err_len);
+    if (!m) return 0;
+    g->mod = m;
+    free(g->root);
+    g->root = xstrdup(m->root);
+    return 1;
+}
+
 char* game_resolve(Game* g, const char* path) {
+    if (g->mod) {
+        char* h = hash_path(path);
+        if (mod_file(g->mod, h)) return h;
+        free(h);
+        return strncmp(path, "img/", 4) && strncmp(path, "audio/", 6) && rel_exists(g, path) ? xstrdup(path) : NULL;
+    }
     if (rel_exists(g, path)) return xstrdup(path);
     const char* slash = strrchr(path, '/');
     const char* dot = strrchr(path, '.');
@@ -124,6 +139,12 @@ int game_read_stored(Game* g, const char* stored, Buf* out) {
         if (strcmp(g->swap_from[i], stored)) continue;
         if (!file_read(g->swap_to[i], out)) return 0;
         asset_decrypt(out->data, &out->len, g->swap_to[i]);
+        return 1;
+    }
+    const ModFile* own = g->mod ? mod_file(g->mod, stored) : NULL;
+    if (own) {
+        if (!file_read(own->file, out)) return 0;
+        asset_decrypt(out->data, &out->len, own->url);
         return 1;
     }
     char* p = game_abs(g, stored);
@@ -175,6 +196,7 @@ Node* game_plugins(Game* g) {
 }
 
 Node* game_language(Game* g) {
+    if (g->mod) return mod_language(g->mod);
     Buf b = {0};
     if (!game_read_stored(g, "data/9c7050ae76645487", &b)) fatal("language file missing");
     if (b.len < 8 || memcmp(b.data, "LANGDATA", 8) != 0) fatal("language file signature missing");
@@ -267,6 +289,16 @@ static int cmp_str(const void* a, const void* b) { return strcmp(*(const char* c
 char** game_stored_files(Game* g, const char* folder, int* count) {
     char** out = NULL;
     int n = 0, cap = 0;
+    if (g->mod) {
+        size_t len = strlen(folder);
+        out = xmalloc(sizeof(char*) * (size_t)(g->mod->count + 1));
+        for (int i = 0; i < g->mod->count; i++) {
+            const char* stored = g->mod->files[i].stored;
+            if (!strncmp(stored, folder, len) && stored[len] == '/') out[n++] = xstrdup(stored);
+        }
+        *count = n;
+        return out;
+    }
     collect(g, folder, &out, &n, &cap);
     if (n) qsort(out, (size_t)n, sizeof(char*), cmp_str);
     *count = n;

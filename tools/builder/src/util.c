@@ -329,6 +329,7 @@ static int job_take(JobQueue* q) {
     pthread_mutex_unlock(&q->lock);
 #endif
 #endif
+    if (q->count >= 50 && i > 0 && i % 25 == 0) log_msg("  progress %d/%d", i, q->count);
     return i;
 }
 

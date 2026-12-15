@@ -4,6 +4,7 @@
 #include <string.h>
 #include <time.h>
 
+#include "builder.h"
 #include "adpcm.h"
 #include "cia.h"
 #include "crypto.h"
@@ -28,6 +29,10 @@
 #include "util.h"
 #include "vpk.h"
 #include "wuhb.h"
+
+#ifdef TB_GUI
+#include "../gui/gui.h"
+#endif
 
 #ifdef _WIN32
 #include <windows.h>
@@ -425,6 +430,14 @@ static Node* build_database(Game* g, Pack* pack, const char* voices, Node** lang
     char* credits = credits_text(g, voices);
     Node* root = node_obj();
     node_set(root, "version", node_str(g->version));
+    if (g->mod) {
+        static const char* const START[] = {"startMapId", "startX", "startY"};
+        Node* start = node_arr();
+        for (int i = 0; i < 3; i++) node_push(start, node_num(node_numv(node_get(system, START[i]), 0)));
+        node_set(root, "mod", node_str(g->mod->info->id));
+        node_set(root, "start", start);
+        node_set(root, "visionRoom", node_num(0));
+    }
     node_set(root, "system", system);
     node_set(root, "actors", actors);
     node_set(root, "items", items);
@@ -531,6 +544,7 @@ static int build_maps(Game* g, Node* tilesets, const Node* lines, Pack* pack) {
         free(stored);
         Node* m = game_json(g, path);
         free(path);
+        if (g->mod) mod_fix_layers(m, id);
         char* tkey = str_fmt("%d", (int)node_numv(node_get(m, "tilesetId"), 0));
         Node* flags = node_get(tilesets, tkey);
         free(tkey);
@@ -1317,7 +1331,7 @@ static void ps2_save_icon(Game* g, Pack* pack) {
     img_free(img);
 }
 
-static int is_supported(const char* v) {
+int is_supported(const char* v) {
     for (int i = 0; SUPPORTED[i]; i++) {
         if (!strcmp(SUPPORTED[i], v)) return 1;
     }
@@ -1377,6 +1391,7 @@ static void usage(void) {
            "  --engine FILE          use this engine file instead of the built-in one\n"
            "  --pak FILE             also write the data pack on its own (for the desktop test build; not for ps1)\n"
            "  --language NAME        translation from www/languages to build with, or none for English\n"
+           "  --mod DIR              build a supported mod, unpacked to DIR, on top of the game: The Coffin of Andrew and Renee\n"
            "  --list-languages       print the translations in www/languages and exit\n"
            "  --voices DIR           add voice clips (DIR/**/<line id>.ogg) for the dialogue\n"
            "  --jobs N               worker threads (default: all cores)\n"
@@ -1435,7 +1450,7 @@ static int engine_valid(TargetId id, const uint8_t* data, size_t len) {
     }
 }
 
-static int has_engine(TargetId id) {
+int has_engine(TargetId id) {
     Blob b = engine_blob(id);
     return b.size > 0;
 }
@@ -1730,6 +1745,13 @@ static void fatal_dialog(const char* msg) {
     if (ui_is_native()) ui_message(UI_TITLE, msg, 1);
 }
 
+char* crack_message(const char* reason) {
+    return str_fmt("This copy of The Coffin of Andy and Leyley looks cracked.\nFound: %s\n\n"
+                   "You need to buy the game to use this port. Kit9 Studio and Nemlei made it, and buying it on Steam "
+                   "is what lets them keep making games.",
+                   reason);
+}
+
 static int check_copy(Game* g) {
     char reason[512];
     char* inst = install_dir_of(g->root);
@@ -1747,10 +1769,7 @@ static int check_copy(Game* g) {
         }
         ui_use_native(1);
     }
-    char* text = str_fmt("This copy of The Coffin of Andy and Leyley looks cracked.\nFound: %s\n\n"
-                         "You need to buy the game to use this port. Kit9 Studio and Nemlei made it, and buying it on Steam "
-                         "is what lets them keep making games.",
-                         reason);
+    char* text = crack_message(reason);
     CrackChoice c = ui_crack_warning("Please buy the game", text);
     free(text);
     ui_use_native(native);
@@ -1797,6 +1816,7 @@ typedef struct {
     int any_version;
     int cia;
     const char* language;
+    const char* mod;
 } Options;
 
 static char* cia_path_for(const char* app) {
@@ -2369,6 +2389,24 @@ static int list_languages(const char* dir) {
     return 0;
 }
 
+static int use_mod(Game* g, const Options* o) {
+    if (!o->mod) return 1;
+    if (o->language && !same_text_ci(o->language, "none") && !same_text_ci(o->language, "english")) {
+        report_error("Translations of the game cannot be used together with a mod.");
+        return 0;
+    }
+    char err[320] = {0};
+    if (!game_use_mod(g, o->mod, err, sizeof(err))) {
+        char* m = str_fmt("Could not use the mod in %s: %s.", o->mod, err);
+        report_error(m);
+        free(m);
+        return 0;
+    }
+    log_msg("mod: %s", g->mod->info->title);
+    log_msg("  %d files from the mod, %d from the game", g->mod->count - g->mod->from_game, g->mod->from_game);
+    return 1;
+}
+
 static const Target* choose_target(void) {
     const Target* avail[TARGET_COUNT];
     const char* names[TARGET_COUNT];
@@ -2388,7 +2426,7 @@ static const Target* choose_target(void) {
     return pick >= 0 ? avail[pick] : NULL;
 }
 
-static const char* out_prompt(void) {
+const char* out_prompt(void) {
     switch (g_target->id) {
         case TARGET_VITA:
             return "Choose a folder to save it in (TCOAAL.vpk and a data folder will be created inside)";
@@ -2411,7 +2449,7 @@ static const char* out_prompt(void) {
     }
 }
 
-static char* done_message(const char* target, const char* out) {
+char* done_message(const char* target, const char* out) {
     switch (g_target->id) {
         case TARGET_VITA:
             return str_fmt("Done!\n\nIn\n%s\nyou will find TCOAAL.vpk and a data folder.\n\nCopy the data folder to ux0: on your Vita, so the game data ends up at "
@@ -2448,6 +2486,10 @@ static char* done_message(const char* target, const char* out) {
     }
 }
 
+char* cia_message(const char* path) {
+    return str_fmt("tcoaal.cia is at:\n%s\n\nCopy it to the SD card, install it with FBI, then delete the .cia file. In Azahar, use File, then Install CIA.", path);
+}
+
 static void offer_cia(const char* target, const char* out, const char* message, int* rc) {
     if (!embedded_3ds_cia_size) {
         ui_message(UI_TITLE, message, 0);
@@ -2456,7 +2498,7 @@ static void offer_cia(const char* target, const char* out, const char* message, 
     if (!ui_yes_no(UI_TITLE, message, "Make tcoaal.cia", "No thanks")) return;
     char* path = str_fmt("%s/tcoaal.cia", out);
     if (make_cia(target, path) == 0) {
-        char* m = str_fmt("tcoaal.cia is at:\n%s\n\nCopy it to the SD card, install it with FBI, then delete the .cia file. In Azahar, use File, then Install CIA.", path);
+        char* m = cia_message(path);
         ui_message(UI_TITLE, m, 0);
         free(m);
     } else {
@@ -2511,12 +2553,18 @@ int main(int argc, char** argv) {
         LocalFree(wargv);
     }
 #endif
+#ifdef TB_GUI
+    if (argc == 1) {
+        int rc = gui_run();
+        if (rc >= 0) return rc;
+    }
+#endif
     const char* game_dir = NULL;
     const char* out = NULL;
     const char* update = NULL;
     const char* to_cia = NULL;
     int languages = 0;
-    Options o = {NULL, NULL, NULL, NULL, NULL, cpu_count(), 0, 0, NULL};
+    Options o = {NULL, NULL, NULL, NULL, NULL, cpu_count(), 0, 0, NULL, NULL};
     for (int i = 1; i < argc; i++) {
         const char* a = argv[i];
         if ((!strcmp(a, "-o") || !strcmp(a, "--out")) && i + 1 < argc) out = argv[++i];
@@ -2533,6 +2581,7 @@ int main(int argc, char** argv) {
         else if (!strcmp(a, "--voices") && i + 1 < argc) o.voices = argv[++i];
         else if (!strcmp(a, "--language") && i + 1 < argc) o.language = argv[++i];
         else if (!strcmp(a, "--list-languages")) languages = 1;
+        else if (!strcmp(a, "--mod") && i + 1 < argc) o.mod = argv[++i];
         else if (!strcmp(a, "--folder") && i + 1 < argc) o.folder = argv[++i];
         else if (!strcmp(a, "--jobs") && i + 1 < argc) o.jobs = atoi(argv[++i]);
         else if (!strcmp(a, "--update-engine") && i + 1 < argc) update = argv[++i];
@@ -2569,7 +2618,8 @@ int main(int argc, char** argv) {
     Game g;
     if (!open_game(&g, game_dir, o.any_version)) return 2;
     if (!check_copy(&g)) return 3;
-    if (!use_translation(&g, o.language, 0)) return 2;
+    if (!use_mod(&g, &o)) return 2;
+    if (!g.mod && !use_translation(&g, o.language, 0)) return 2;
     char* target = NULL;
     int rc = build(&g, out, &o, &target);
     free(target);

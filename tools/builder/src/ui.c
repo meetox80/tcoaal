@@ -7,8 +7,6 @@
 
 #include "util.h"
 
-#define CRACK_OK_LABEL "i either dont have money to buy the game or hate it"
-
 #ifdef _WIN32
 #define COBJMACROS
 #include <windows.h>
