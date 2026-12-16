@@ -18,7 +18,7 @@
 
 extern const size_t embedded_3ds_cia_size;
 
-typedef enum { SCR_MAIN, SCR_CONSOLES, SCR_MODS, SCR_LANGS, SCR_BUILD, SCR_DONE, SCR_FAIL } Screen;
+typedef enum { SCR_MAIN, SCR_CONSOLES, SCR_MODS, SCR_LANGS, SCR_BUILD, SCR_DONE, SCR_FAIL, SCR_START } Screen;
 
 enum {
     ID_NONE,
@@ -46,6 +46,7 @@ enum {
     ID_AGAIN,
     ID_QUIT,
     ID_LOG,
+    ID_STEAM,
     ID_ASK = 30,
     ID_TARGET = 40,
     ID_LANGUAGE = 60,
@@ -96,7 +97,8 @@ static struct {
     GameWork find;
     GameInfo game;
     Look* look;
-    int trust, searched, first_done, mod_before;
+    int trust, first_done, mod_before, dropping;
+    GameInfo pending;
     char told[1024];
 
     const ModInfo* mod;
@@ -224,13 +226,14 @@ static int first_focus(Screen s) {
         case SCR_BUILD: return ID_STOP;
         case SCR_DONE: return ID_FOLDER;
         case SCR_FAIL: return ID_BACK;
-        default: return g.game.found ? ID_BUILD : ID_GAME;
+        case SCR_START: return ID_GAME;
+        default: return ID_BUILD;
     }
 }
 
 static void arrive(void) {
     Screen from = g.screen;
-    static const int HOME[] = {ID_NONE, ID_CONSOLE, ID_MOD, ID_LANG, ID_NONE, ID_NONE, ID_NONE};
+    static const int HOME[] = {ID_NONE, ID_CONSOLE, ID_MOD, ID_LANG, ID_NONE, ID_NONE, ID_NONE, ID_NONE};
     g.screen = g.next;
     g.leaving = 0;
     g.entered = g.now;
@@ -383,12 +386,6 @@ static void help_text(char* out, size_t cap) {
         case ID_LANG:
             SDL_snprintf(out, cap, g.mod_on ? "Mods are in English." : "The language the game will be in.");
             break;
-        case ID_GAME:
-            if (busy_finding()) SDL_snprintf(out, cap, "Looking for the game.");
-            else if (!g.game.found) SDL_snprintf(out, cap, "Choose the folder that has Game.exe in it, or drop it on this window.");
-            else if (!g.game.supported) SDL_snprintf(out, cap, "This copy is version %s. The port needs version 3.0.12.", g.game.version);
-            else SDL_snprintf(out, cap, "%s", g.game.dir);
-            break;
         case ID_SAVE:
             SDL_snprintf(out, cap, "%s.", out_prompt());
             break;
@@ -417,18 +414,10 @@ static void draw_toggles(void) {
 
 static void draw_main(void) {
     char value[200], help[1200];
-    int languages = g.game.lang_count > 0, rows = languages ? 6 : 5, n = 0;
-    float y = languages ? 214 : 232;
-    if (g.look) {
-        item(ID_ANDREW, (Box){0, 40, 370, 500}, 1);
-        item(ID_ASHLEY, (Box){910, 150, 370, 390}, 1);
-    } else {
-        float a = appear(0);
-        draw_group(a, 0, (1 - a) * 12);
-        text_glow("The Coffin of Andy and Leyley", VIEW_W / 2, 130, 54, rgb(0xd8352a, 1), ALIGN_CENTER);
-        text_draw("for consoles", VIEW_W / 2, 170, 26, text_ink(0.7f), ALIGN_CENTER);
-        draw_group(1, 0, 0);
-    }
+    int languages = g.game.lang_count > 0, rows = languages ? 5 : 4, n = 0;
+    float y = languages ? 232 : 252;
+    item(ID_ANDREW, (Box){0, 40, 370, 500}, 1);
+    item(ID_ASHLEY, (Box){910, 150, 370, 390}, 1);
     row(ID_CONSOLE, n, y + (float)n * 50, "Console", g.target->console), n++;
     if (work_state(&g.mod_work.work) == WORK_BUSY) {
         int mb = SDL_GetAtomicInt(&g.mod_work.work.megabytes);
@@ -440,10 +429,6 @@ static void draw_main(void) {
     }
     row(ID_MOD, n, y + (float)n * 50, "Mod", value), n++;
     if (languages) row(ID_LANG, n, y + (float)n * 50, "Language", language_name()), n++;
-    if (busy_finding()) SDL_snprintf(value, sizeof(value), "looking for it");
-    else if (!g.game.found) SDL_snprintf(value, sizeof(value), "choose a folder");
-    else SDL_snprintf(value, sizeof(value), "%s%s", g.game.from_steam ? "from Steam, " : "", g.game.version);
-    row(ID_GAME, n, y + (float)n * 50, "Game", value), n++;
     row(ID_SAVE, n, y + (float)n * 50, "Save to", g.save_dir[0] ? g.save_dir : "choose a folder"), n++;
     button(ID_BUILD, n, (Box){388, y + (float)(rows - 1) * 50 + 12, 505, 50}, "Build");
     draw_toggles();
@@ -452,6 +437,34 @@ static void draw_main(void) {
     else help_text(help, sizeof(help));
     if (help[0]) say(help);
     help_strip((Box){248, 572, 783, 130});
+}
+
+static void draw_start(void) {
+    Ink accent = rgb(0xd0b088, 1), light = rgb(0xefe7e1, 1), dim = rgb(0xa59a91, 1);
+    Box button_box = {VIEW_W / 2 - 160, 452, 320, 56};
+    float a = appear(0), hot = g.heat[ID_GAME];
+    char wrapped[800];
+    draw_group(a, 0, (1 - a) * 14);
+    text_draw("The Coffin of Andy and Leyley", VIEW_W / 2, 206, 48, rgb(0xe0453a, 1), ALIGN_CENTER);
+    text_draw("for consoles", VIEW_W / 2, 244, 24, dim, ALIGN_CENTER);
+    text_draw(busy_finding() ? "Looking for your copy of the game..." : "Choose your copy of the game", VIEW_W / 2, 336, 30, light, ALIGN_CENTER);
+    text_draw("The folder that has Game.exe and www in it.", VIEW_W / 2, 378, 21, dim, ALIGN_CENTER);
+    text_draw("On Steam: right-click the game, Manage, Browse local files.", VIEW_W / 2, 406, 21, dim, ALIGN_CENTER);
+    item(ID_GAME, button_box, 0);
+    draw_rect(button_box, ink_mix(rgb(0xc9a97c, 1), rgb(0xe9d2ad, 1), SDL_max(hot, g.focus == ID_GAME ? 0.55f : 0)));
+    text_draw("Choose game folder", VIEW_W / 2, button_box.y + 36, 24, rgb(0x1d1714, 1), ALIGN_CENTER);
+    text_draw("or drop the folder anywhere on this window", VIEW_W / 2, 546, 20, ink_fade(dim, 0.8f), ALIGN_CENTER);
+    if (g.notice[0]) {
+        Ink bad = rgb(0xf6a18b, 1);
+        text_wrap(g.notice, 21, 760, wrapped, sizeof(wrapped));
+        text_block(wrapped, NULL, &bad, VIEW_W / 2, 596, 21, 28, ALIGN_CENTER, 1 << 20);
+    }
+    if (g.dropping) {
+        draw_rect((Box){0, 0, VIEW_W, VIEW_H}, ink_fade(accent, 0.1f));
+        draw_frame((Box){18, 18, VIEW_W - 36, VIEW_H - 36}, 3, accent);
+    }
+    draw_group(1, 0, 0);
+    link(ID_STEAM, 3, VIEW_W / 2, 676, "Don't have the game? Get it on Steam", ALIGN_CENTER);
 }
 
 static void heading(const char* text, float y) {
@@ -492,13 +505,13 @@ static void draw_consoles(void) {
     back_button(top + 90 + grid + 24);
 }
 
-static void draw_walkers(float x, float y, int walking, int pattern, float alpha) {
+static void draw_walkers(float x, float y, int walking, int pattern, int left) {
     static const int COLUMN[4] = {0, 1, 2, 1};
     if (!g.look) return;
     for (int i = 0; i < 2; i++) {
         int who = i ? ASHLEY : ANDREW, index = g.look->walker[who];
-        int col = index % 4 * 3 + (walking ? COLUMN[pattern % 4] : 1), line = index / 4 * 4 + 2;
-        draw_image(g.look->tex[PIC_ASHLEY + who], &(Box){(float)col * 48, (float)line * 96, 48, 96}, (Box){x + (float)i * 48, y, 48, 96}, alpha);
+        int col = index % 4 * 3 + (walking ? COLUMN[pattern % 4] : 1), line = index / 4 * 4 + (left ? 1 : 2);
+        draw_image(g.look->tex[PIC_ASHLEY + who], &(Box){(float)col * 48, (float)line * 96, 48, 96}, (Box){x + (float)i * 48, y, 48, 96}, 1);
     }
 }
 
@@ -519,14 +532,14 @@ static void walk_bar(Box b, float part, float dt) {
     }
     int pace = dash ? 200 : 250;
     draw_bar(b, part);
-    draw_walkers(b.x + g.walk_x, b.y - 98, g.now - g.walk_moved < pace, (int)(g.now / pace), 1);
+    draw_walkers(b.x + g.walk_x, b.y - 98, g.now - g.walk_moved < pace, (int)(g.now / pace), 0);
 }
 
 static void wander_bar(Box b) {
-    float span = b.w + 160, x = fmodf((float)(g.now * 0.11), span) - 128;
-    float edge = clamp01((x + 128) / 90) * clamp01((b.w + 32 - x) / 90);
+    float span = b.w - 96, travel = fmodf((float)(g.now * 0.18), span * 2);
+    int back = travel > span;
     draw_rect((Box){b.x, b.y + b.h - 2, b.w, 1.5f}, text_ink(0.25f));
-    draw_walkers(b.x + x, b.y - 88, 1, (int)(g.now / 250), edge);
+    draw_walkers(b.x + (back ? span * 2 - travel : travel), b.y - 98, 1, (int)(g.now / 250), back);
 }
 
 static void mod_card(int id, int order, float y, const char* title, const char* status, int chosen) {
@@ -740,11 +753,11 @@ static void draw_pops(void) {
 }
 
 static void draw_backdrop(void) {
-    static const float DIM[] = {0, 0.62f, 0.62f, 0.62f, 0.45f, 0.4f, 0.55f};
+    static const float DIM[] = {0, 0.62f, 0.62f, 0.62f, 0.45f, 0.4f, 0.55f, 0};
     Screen s = g.leaving ? g.next : g.screen;
     g.dim += (DIM[s] - g.dim) * g.step * 0.55f;
     if (!g.look) {
-        draw_lamp(VIEW_W / 2, 40, 900 + 14 * sinf((float)(g.now / 1300)), 620, rgb(0x5a1d15, 0.75f));
+        draw_shade((Box){-2400, -400, VIEW_W + 4800, VIEW_H + 800}, rgb(0x221210, 1), rgb(0x221210, 1), rgb(0x070504, 1), rgb(0x070504, 1));
         return;
     }
     g.title_in = SDL_min(1, g.title_in + g.step * 0.12f);
@@ -816,11 +829,15 @@ static void stop_build(void) {
 
 static void quit_now(void) { g.quit = 1; }
 
+static void drop_pending(void) {
+    look_free(g.find.look);
+    g.find.look = NULL;
+}
+
 static void buy_game(void) {
     close_ask();
     SDL_OpenURL(STEAM_STORE_URL);
-    memset(&g.game, 0, sizeof(g.game));
-    go(SCR_MAIN);
+    drop_pending();
 }
 
 static void show_game(void) {
@@ -841,12 +858,27 @@ static void show_game(void) {
     g.talk = g.told[0] ? TALK_WELCOME : TALK_IMPORTED;
     g.talk_at = g.now + 900;
     copy_text(g.told, sizeof(g.told), "seen");
+    if (g.screen != SCR_START) return;
+    if (g.first_done) {
+        go(SCR_MAIN);
+        return;
+    }
+    g.screen = SCR_MAIN;
+    g.entered = g.now;
+    g.focus = first_focus(SCR_MAIN);
+}
+
+static void accept_game(int trusted) {
+    g.game = g.pending;
+    g.trust = trusted;
+    g.notice[0] = 0;
+    save_settings();
+    show_game();
 }
 
 static void trust_game(void) {
     close_ask();
-    g.trust = 1;
-    show_game();
+    accept_game(1);
     g.focus = first_focus(g.screen);
 }
 
@@ -854,16 +886,20 @@ static void game_found(void) {
     GameInfo fresh = g.find.info;
     if (!fresh.found) {
         if (g.find.asked[0]) copy_text(g.notice, sizeof(g.notice), "That folder doesn't have The Coffin of Andy and Leyley in it. Choose the one with Game.exe and the www folder.");
-        g.focus = ID_GAME;
         return;
     }
-    g.game = fresh;
-    g.trust = 0;
-    g.searched = 1;
-    save_settings();
-    if (g.focus == ID_GAME || g.focus == ID_BUILD) g.focus = fresh.supported ? ID_BUILD : ID_GAME;
+    if (!fresh.supported) {
+        if (!strcmp(fresh.version, "unknown")) copy_text(g.notice, sizeof(g.notice), "That folder doesn't have The Coffin of Andy and Leyley in it. Choose the one with Game.exe and the www folder.");
+        else SDL_snprintf(g.notice, sizeof(g.notice), "That copy of the game is version %s. The port needs version 3.0.12.", fresh.version);
+        return;
+    }
+    if (!g.find.look) {
+        copy_text(g.notice, sizeof(g.notice), "The game's files in that folder could not be read. Choose the folder again.");
+        return;
+    }
+    g.pending = fresh;
     if (!fresh.cracked) {
-        show_game();
+        accept_game(0);
         return;
     }
     char* text = crack_message(fresh.reason);
@@ -1002,7 +1038,7 @@ static void leave_screen(void) {
         press_stop();
         return;
     }
-    if (g.screen == SCR_MAIN) return;
+    if (g.screen == SCR_MAIN || g.screen == SCR_START) return;
     sound_play(SND_CANCEL, 0.35f);
     go(SCR_MAIN);
 }
@@ -1082,6 +1118,7 @@ static void press(int id) {
         case ID_CIA: make_cia_file(); break;
         case ID_AGAIN: go(SCR_MAIN); break;
         case ID_QUIT: quit_now(); break;
+        case ID_STEAM: SDL_OpenURL(STEAM_STORE_URL); break;
         case ID_LOG: g.copied = g.build.log && SDL_SetClipboardText(g.build.log); break;
         default: break;
     }
@@ -1236,7 +1273,10 @@ void app_event(const SDL_Event* e) {
             press(id);
             break;
         case SDL_EVENT_KEY_DOWN: take_key(e->key.key, e->key.repeat); break;
+        case SDL_EVENT_DROP_BEGIN: g.dropping = 1; break;
+        case SDL_EVENT_DROP_COMPLETE: g.dropping = 0; break;
         case SDL_EVENT_DROP_FILE:
+            g.dropping = 0;
             if (e->drop.data) take_path(e->drop.data);
             break;
         default: break;
@@ -1294,6 +1334,7 @@ int app_frame(double now) {
         case SCR_BUILD: draw_build(); break;
         case SCR_DONE: draw_done(); break;
         case SCR_FAIL: draw_fail(); break;
+        case SCR_START: draw_start(); break;
         default: draw_main(); break;
     }
     draw_ask();
@@ -1322,6 +1363,7 @@ int app_open(SDL_Window* win, SDL_Renderer* ren) {
     g.now = g.entered = (double)SDL_GetTicksNS() / 1e6;
     refresh_mod();
     find_game(game);
+    g.screen = SCR_START;
     g.focus = ID_GAME;
     free(game);
     return 1;

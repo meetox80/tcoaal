@@ -33,7 +33,6 @@ void draw_line(float x0, float y0, float x1, float y1, float width, Ink c);
 void draw_frame(Box b, float width, Ink c);
 void draw_shade(Box b, Ink top_left, Ink top_right, Ink bottom_left, Ink bottom_right);
 void draw_screen(Ink c);
-void draw_lamp(float x, float y, float rx, float ry, Ink c);
 
 SDL_Texture* draw_texture(const uint8_t* rgba, int w, int h);
 SDL_Texture* draw_png(const unsigned char* data, size_t size);

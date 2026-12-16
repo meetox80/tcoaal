@@ -154,26 +154,6 @@ void draw_shade(Box b, Ink top_left, Ink top_right, Ink bottom_left, Ink bottom_
 
 void draw_screen(Ink c) { quad((SDL_FRect){0, 0, (float)g_out_w, (float)g_out_h}, c, c, c, c); }
 
-void draw_lamp(float x, float y, float rx, float ry, Ink c) {
-    enum { RINGS = 12, SPOKES = 48 };
-    static SDL_Vertex v[(RINGS + 1) * SPOKES];
-    static int idx[RINGS * SPOKES * 6];
-    int n = 0;
-    for (int r = 0; r <= RINGS; r++) {
-        float t = (float)r / RINGS, fade = (1 - t) * (1 - t) * (1 + 2 * t);
-        for (int s = 0; s < SPOKES; s++) {
-            float a = (float)s * 6.2831853f / SPOKES;
-            SDL_FRect p = place((Box){x + cosf(a) * rx * t, y + sinf(a) * ry * t, 0, 0});
-            v[r * SPOKES + s] = (SDL_Vertex){{p.x, p.y}, {c.r, c.g, c.b, c.a * fade * g_alpha}, {0, 0}};
-            if (r == RINGS) continue;
-            int i = r * SPOKES + s, j = r * SPOKES + (s + 1) % SPOKES;
-            const int face[6] = {i, j, i + SPOKES, j, j + SPOKES, i + SPOKES};
-            for (int k = 0; k < 6; k++) idx[n++] = face[k];
-        }
-    }
-    SDL_RenderGeometry(g_r, NULL, v, (RINGS + 1) * SPOKES, idx, n);
-}
-
 SDL_Texture* draw_texture(const uint8_t* rgba, int w, int h) {
     SDL_Texture* t = SDL_CreateTexture(g_r, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, w, h);
     if (!t) return NULL;
