@@ -78,9 +78,11 @@ from that copy inside your browser. There are a few things to find on it.
 <summary><b>More about the desktop builder</b></summary>
 <br>
 
-One executable holds every console. Run it without arguments, or double-click it: it looks for the game in your
-Steam library, asks for the folder if it can't find it, asks which console to build for and where to save, and shows
-its progress while it works. From a terminal:
+One executable holds every console. Run it without arguments, or double-click it. On Windows and Linux it opens a
+window: it looks for the game in your Steam library, asks for the folder if it can't find it (you can also drop the
+folder on the window), then lets you pick the console, a mod, a translation and where to save, and shows its progress
+while it builds. Linux comes in glibc and musl builds. On macOS it asks the same questions in the terminal. From a
+terminal:
 
 ```
 tcoaal-builder path/to/game -o out --target vita
@@ -90,6 +92,10 @@ tcoaal-builder path/to/game -o out --target vita
 3DS CIA, `--voices DIR` adds voice clips for the dialogue, and `--update-engine` swaps in a newer engine without
 converting the game again. `tcoaal-builder --help` lists every option. The builder refuses game versions other than
 3.0.12 and warns when a copy looks cracked.
+
+`--mod DIR` builds a supported mod on top of your copy of the game. For now that is The Coffin of Andrew and Renee, with
+`DIR` holding the mod's files (the folder that has `www` in it). In the window, choose it under Mod: the builder downloads
+the latest version from the mod's GitHub project, or takes a zip you already have.
 
 </details>
 
@@ -283,10 +289,11 @@ make test             # run the builder unit tests
 make test-psp1000     # play scripted scenes of a built EBOOT in PPSSPP as a PSP-1000 (needs PPSSPPSDL)
 make desktop          # desktop test build (needs SDL2, libvorbis, zlib); TARGET picks the console layout, make play runs it
 make web              # build the in-browser builder into build/web; make web-serve serves it on localhost:8080
-make release          # cross-compile the builder for Linux, Windows (x64 and ARM) and macOS
+make release          # cross-compile the builder for Linux (glibc and musl), Windows (x64 and ARM) and macOS
 make help             # every target
 ```
 
+Run `scripts/setup-sdl.sh` once before `make release` to build the SDL 3 the window needs; a target without it is built without the window.
 Plain `make` builds every engine and the builder. The Vita, Wii U and Xbox 360 shaders are checked in; `make vita-shaders`,
 `make wiiu-shaders` and `make xbox360-shaders` rebuild them.
 
